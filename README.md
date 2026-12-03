@@ -16,7 +16,7 @@
 
 > **Re-references epoched EEG data to the average reference or to chosen channels with MNE-Python set_eeg_reference.**
 
-Reads MNE epochs, calls `epochs.set_eeg_reference(ref_channels=ref_ch)` with the chosen reference and saves the re-referenced epochs; a `product.json` message records the reference that was applied. Use it during EEG preprocessing when the recording reference is not the one wanted for analysis. `ref_ch` is either `"average"` (average of all EEG channels) or a list of channel names; `"REST"` is accepted by the config check but cannot currently run (see Limitations).
+Reads MNE epochs, calls `epochs.set_eeg_reference` with the chosen reference and saves the re-referenced epochs; a `product.json` message records the reference that was applied. Use it during EEG preprocessing when the recording reference is not the one wanted for analysis. `ref_ch` is `"average"` (average of all EEG channels), `"REST"` (Reference Electrode Standardization Technique, which needs electrode positions in the epochs), or one or more channel names given as a list or as a comma-separated string such as `"Cz, Pz"`.
 
 | | |
 |---|---|
@@ -43,7 +43,7 @@ Reads MNE epochs, calls `epochs.set_eeg_reference(ref_channels=ref_ch)` with the
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `ref_ch` | string \| list | `required` | Reference scheme: `"average"` for the average of all EEG channels, or a list of channel names to use as the new reference. `"REST"` passes the config check but fails at run time (see Limitations). |
+| `ref_ch` | string \| list | `required` | Reference scheme: `"average"` for the average of all EEG channels, `"REST"` for the Reference Electrode Standardization Technique (needs EEG electrode positions in the epochs), or the channel(s) to use as the new reference, as a list or a comma-separated string (`"Cz, Pz"`). |
 
 </details>
 
@@ -81,7 +81,7 @@ You need [Singularity/Apptainer](https://apptainer.org/) (the App runs in `brain
 
 | key | type | default | description |
 |---|---|---|---|
-| `ref_ch` | string \| list | `required` | Reference scheme: `"average"` for the average of all EEG channels, or a list of channel names to use as the new reference (for example `["TP9", "TP10"]`). `"REST"` passes the config check but fails at run time (see Limitations). A missing or blank value stops the App with an error message in `product.json`. |
+| `ref_ch` | string \| list | `required` | Reference scheme: `"average"` for the average of all EEG channels, `"REST"` for the Reference Electrode Standardization Technique, or the channel(s) to use as the new reference, as a list (for example `["TP9", "TP10"]`) or as a comma-separated string (`"TP9, TP10"`; a single name such as `"Cz"` works too). Channel names must exist in the epochs. A missing or blank value, or a channel name that is not in the epochs, stops the App with an error message in `product.json`. |
 
 ## Local Testing
 
@@ -94,14 +94,15 @@ python3 main.py
 ## Technical Details
 
 - `main.py` reads `epochs` and `ref_ch` from `config.json`; both are required.
-- `ref_ch` is checked before use: it must be a non-empty string or a list, otherwise the App writes an error message to `product.json` and exits.
-- The epochs are read with `mne.read_epochs`, re-referenced with `epochs.set_eeg_reference(ref_channels=ref_ch)` and saved to `out_dir/meg-epo.fif`.
+- `ref_ch` is checked before use: it must be `"average"`, `"REST"`, a non-empty string of channel names (split on commas, spaces around names are stripped) or a list of channel names, otherwise the App writes an error message to `product.json` and exits. Channel names that are not in the epochs also stop the App with an error message.
+- The epochs are read with `mne.read_epochs`, re-referenced with `epochs.set_eeg_reference` and saved to `out_dir/meg-epo.fif`.
+- For `ref_ch: "REST"`, the App builds the forward model REST requires from the epochs' own `info`: a sphere conductor model (`mne.make_sphere_model("auto", "auto", info)`), a volume source space (`mne.setup_volume_source_space(sphere=sphere, exclude=30., pos=15.)`) and a forward solution (`mne.make_forward_solution(info, trans=None, src=src, bem=sphere)`), then calls `set_eeg_reference("REST", forward=forward)`. The sphere is fitted to the electrode positions, so every good EEG channel needs a position (a montage or digitization stored in the epochs).
 - No figures and no HTML report are produced; `product.json` holds a single message naming the reference that was applied.
 
 ## Limitations
 
-- `ref_ch: "REST"` is accepted by the `ref_ch` check, but MNE's `set_eeg_reference` requires a `forward` solution for REST and `main.py` does not pass one, so the run fails with a `TypeError`.
-- A single channel name given as a plain string (rather than a list) is accepted by the `ref_ch` check but also fails in MNE; pass a list such as `["Cz"]`.
+- `ref_ch: "REST"` needs EEG channels with electrode positions in the epochs. If the epochs have no EEG channels, or some good EEG channel has no position, the App stops with an explanatory message in `product.json`; add a montage to the epochs (for example with `epochs.set_montage`) before running the App. The REST forward model is a spherical head model, not an individual head model.
+- A channel-name reference is applied as the plain mean of the named channels; the App does not check whether a named channel is marked bad.
 
 ## Citing
 
